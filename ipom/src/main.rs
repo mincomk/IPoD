@@ -14,9 +14,9 @@ fn main() -> ExitCode {
     let mut config = IpomConfig::default();
     if let Some(n) = args.get(4) {
         match n.parse() {
-            Ok(n) if n >= 3 => config.window_size_chars = n,
+            Ok(n) if n >= 4 => config.window_size_chars = n,
             _ => {
-                eprintln!("window-chars must be an integer >= 3");
+                eprintln!("window-chars must be an integer >= 4");
                 return ExitCode::FAILURE;
             }
         }

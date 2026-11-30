@@ -1,4 +1,5 @@
 mod marker;
+use base64::Engine as _;
 use std::str::FromStr;
 
 pub use marker::*;
@@ -31,7 +32,7 @@ pub struct MoWSend<'a> {
 
 impl<'a> MoWSend<'a> {
     pub fn new(config: MoWConfig, data: &'a [u8]) -> Self {
-        assert!(config.window_size_chars >= 2);
+        assert!(config.window_size_chars >= 3);
         MoWSend {
             config,
             data,
@@ -46,7 +47,7 @@ impl<'a> MoWSend<'a> {
             return None;
         }
 
-        let packet_size = (self.config.window_size_chars - 1) * 2;
+        let packet_size = (self.config.window_size_chars - 1) * 3 / 4;
         let end = std::cmp::min(self.cursor + packet_size, self.data.len());
         let packet = &self.data[self.cursor..end];
         self.cursor = end;
@@ -64,7 +65,11 @@ impl<'a> MoWSend<'a> {
             last,
         };
 
-        Some(format!("{}{}", marker, base65536::encode(packet, None)))
+        Some(format!(
+            "{}{}",
+            marker,
+            base64::engine::general_purpose::STANDARD_NO_PAD.encode(packet)
+        ))
     }
 
     pub fn observe(&mut self, peer_window: &str) {
@@ -125,7 +130,8 @@ impl MoWRecv {
         let Some(buf) = self.received_data.as_mut() else {
             return RecvEvent::Ignored;
         };
-        let Ok(packet_data) = base65536::decode(payload, true) else {
+        let Ok(packet_data) = base64::engine::general_purpose::STANDARD_NO_PAD.decode(payload)
+        else {
             return RecvEvent::Ignored;
         };
         buf.extend_from_slice(&packet_data);
@@ -179,7 +185,7 @@ mod tests {
 
     #[test]
     fn roundtrip_various_sizes() {
-        for window in [2, 3, 8, 33] {
+        for window in [3, 4, 8, 33] {
             for len in [0, 1, 2, 3, 15, 16, 17, 1000] {
                 let data: Vec<u8> = (0..len).map(|i| (i * 7 + 3) as u8).collect();
                 assert_eq!(transfer(window, &data), data, "window={window} len={len}");
@@ -190,7 +196,7 @@ mod tests {
     #[test]
     fn sender_waits_for_ack() {
         let config = MoWConfig {
-            window_size_chars: 2,
+            window_size_chars: 3,
         };
         let mut tx = MoWSend::new(config, b"abcdef");
         let first = tx.next_seq().unwrap();
@@ -214,7 +220,7 @@ mod tests {
             panic!()
         };
         assert_eq!(a1, a2);
-        assert_eq!(rx.received_data.as_ref().unwrap(), b"hello ");
+        assert_eq!(rx.received_data.as_ref().unwrap(), b"he");
     }
 
     #[test]

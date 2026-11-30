@@ -35,11 +35,11 @@ impl IpodConfig {
 }
 
 pub fn run(config: IpodConfig) -> io::Result<()> {
-    if !(3..=MAX_WINDOW_CHARS).contains(&config.window_size_chars) {
+    if !(4..=MAX_WINDOW_CHARS).contains(&config.window_size_chars) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             format!(
-                "window-chars must be between 3 and {MAX_WINDOW_CHARS}, got {}",
+                "window-chars must be between 4 and {MAX_WINDOW_CHARS}, got {}",
                 config.window_size_chars
             ),
         ));

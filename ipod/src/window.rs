@@ -1,5 +1,6 @@
+use base64::Engine as _;
 use ipom::{LocalWindow, PeerWindow};
-use reqwest::header::{AUTHORIZATION, HeaderMap};
+use reqwest::header::{ACCEPT, AUTHORIZATION, HeaderMap, HeaderValue, ORIGIN, REFERER};
 use reqwest::{Client, Method as HttpMethod, StatusCode};
 use serde_json::{Value, json};
 use std::io;
@@ -10,7 +11,10 @@ use tokio::sync::watch;
 use twilight_http_ratelimiting::{Endpoint, Method, RateLimitHeaders, RateLimiter};
 
 const API_BASE: &str = "https://discord.com/api/v10";
-const USER_AGENT: &str = "ipod/0.1 (+https://github.com/anomalyco/opencode)";
+const DISCORD_LOGIN: &str = "https://discord.com/login";
+const USER_AGENT_VALUE: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
+const BROWSER_VERSION: &str = "140.0.0.0";
+const FALLBACK_CLIENT_BUILD_NUMBER: u64 = 681709;
 const WRITE_RETRY: Duration = Duration::from_secs(2);
 
 pub(crate) fn windows(
@@ -20,14 +24,16 @@ pub(crate) fn windows(
 ) -> io::Result<(DiscordLocal, DiscordPeer)> {
     let runtime = Runtime::new()?;
     let http = Client::builder()
-        .user_agent(USER_AGENT)
+        .user_agent(USER_AGENT_VALUE)
         .build()
-        .map_err(io::Error::other)?;
+        .map_err(|error| io::Error::other(describe(&error)))?;
     let limiter = runtime.block_on(async { RateLimiter::default() });
+    let super_properties = discover_super_properties(&runtime, &http);
     let api = Api {
         http,
         limiter,
-        token,
+        authorization: authorization_value(&token)?,
+        super_properties,
         peer_user_id,
         base: API_BASE.to_owned(),
     };
@@ -127,7 +133,8 @@ async fn reader(api: Api, interval: Duration, cache: Arc<Mutex<String>>) {
 struct Api {
     http: Client,
     limiter: RateLimiter,
-    token: String,
+    authorization: HeaderValue,
+    super_properties: String,
     peer_user_id: String,
     base: String,
 }
@@ -183,8 +190,12 @@ impl Api {
             .http
             .request(http_method, format!("{}/{}", self.base, path))
             .query(query)
-            .header(AUTHORIZATION, self.token.trim())
-            .header(USER_AGENT, USER_AGENT);
+            .header(AUTHORIZATION, self.authorization.clone())
+            .header("x-super-properties", self.super_properties.as_str())
+            .header("x-discord-locale", "en-US")
+            .header(ACCEPT, "*/*")
+            .header(ORIGIN, "https://discord.com")
+            .header(REFERER, "https://discord.com/channels/@me");
         if let Some(body) = body {
             request = request.json(&body);
         }
@@ -193,7 +204,7 @@ impl Api {
             Ok(response) => response,
             Err(error) => {
                 drop(permit);
-                return Err(format!("{method:?} {path}: {error}"));
+                return Err(format!("{method:?} {path}: {}", describe(&error)));
             }
         };
 
@@ -267,6 +278,93 @@ fn parse_rate_limit_headers(headers: &HeaderMap) -> Option<RateLimitHeaders> {
     })
 }
 
+fn discover_super_properties(runtime: &Runtime, http: &Client) -> String {
+    if let Ok(value) = std::env::var("DISCORD_SUPER_PROPERTIES") {
+        let value = value.trim();
+        if !value.is_empty() {
+            return value.to_owned();
+        }
+    }
+
+    let build_number = std::env::var("DISCORD_CLIENT_BUILD_NUMBER")
+        .ok()
+        .and_then(|value| value.trim().parse().ok())
+        .or_else(|| runtime.block_on(fetch_build_number(http)))
+        .unwrap_or(FALLBACK_CLIENT_BUILD_NUMBER);
+
+    let properties = json!({
+        "os": "Windows",
+        "browser": "Chrome",
+        "device": "",
+        "system_locale": "en-US",
+        "browser_user_agent": USER_AGENT_VALUE,
+        "browser_version": BROWSER_VERSION,
+        "os_version": "10",
+        "referrer": "",
+        "referring_domain": "",
+        "referrer_current": "",
+        "referring_domain_current": "",
+        "release_channel": "stable",
+        "client_build_number": build_number,
+        "client_event_source": serde_json::Value::Null,
+    });
+
+    base64::engine::general_purpose::STANDARD.encode(properties.to_string())
+}
+
+async fn fetch_build_number(http: &Client) -> Option<u64> {
+    let response = http
+        .get(DISCORD_LOGIN)
+        .timeout(Duration::from_secs(5))
+        .send()
+        .await
+        .ok()?;
+    let body = response.text().await.ok()?;
+    scrape_build_number(&body)
+}
+
+fn scrape_build_number(body: &str) -> Option<u64> {
+    for needle in ["BUILD_NUMBER\":\"", "\"buildNumber\":"] {
+        let Some(start) = body.find(needle) else {
+            continue;
+        };
+        let rest = &body[start + needle.len()..];
+        let digits: String = rest
+            .chars()
+            .take_while(|character| character.is_ascii_digit())
+            .collect();
+        if let Ok(number) = digits.parse() {
+            return Some(number);
+        }
+    }
+    None
+}
+
+fn authorization_value(token: &str) -> io::Result<HeaderValue> {
+    let token: String = token
+        .trim()
+        .chars()
+        .filter(|character| !character.is_control())
+        .collect();
+    HeaderValue::from_str(&token).map_err(|error| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("DISCORD_TOKEN is not a valid authorization header value: {error}"),
+        )
+    })
+}
+
+fn describe(error: &dyn std::error::Error) -> String {
+    let mut text = error.to_string();
+    let mut source = error.source();
+    while let Some(cause) = source {
+        text.push_str(": ");
+        text.push_str(&cause.to_string());
+        source = cause.source();
+    }
+    text
+}
+
 fn snippet(text: &str) -> String {
     const LIMIT: usize = 300;
     let mut out: String = text.chars().take(LIMIT).collect();
@@ -319,5 +417,18 @@ mod tests {
     #[test]
     fn missing_rate_limit_headers_is_none() {
         assert!(parse_rate_limit_headers(&HeaderMap::new()).is_none());
+    }
+
+    #[test]
+    fn scrapes_build_number() {
+        assert_eq!(
+            scrape_build_number(r#"{"BUILD_NUMBER":"681709"}"#),
+            Some(681709)
+        );
+        assert_eq!(
+            scrape_build_number(r#"{"buildNumber":681710}"#),
+            Some(681710)
+        );
+        assert_eq!(scrape_build_number("nothing here"), None);
     }
 }

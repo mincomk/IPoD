@@ -15,7 +15,7 @@ pub struct Link {
 
 impl Link {
     pub fn new(window_size_chars: usize) -> Self {
-        assert!(window_size_chars >= 3);
+        assert!(window_size_chars >= 4);
         let inner = MoWConfig {
             window_size_chars: window_size_chars - 1,
         };
@@ -215,14 +215,14 @@ mod tests {
 
     #[test]
     fn bidirectional_in_order() {
-        for window in [3, 4, 9, 64] {
+        for window in [4, 5, 9, 64] {
             run(window, 0, 7);
         }
     }
 
     #[test]
     fn bidirectional_with_stale_reads() {
-        for window in [3, 5, 16, 200] {
+        for window in [4, 5, 16, 200] {
             for lag in [1, 3, 8] {
                 run(window, lag, window as u64 * 31 + lag as u64);
             }

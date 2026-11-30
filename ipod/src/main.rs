@@ -48,8 +48,8 @@ fn main() -> ExitCode {
         usage(&program);
         return ExitCode::FAILURE;
     }
-    if !(3..=MAX_WINDOW_CHARS).contains(&window_size_chars) {
-        eprintln!("window-chars must be between 3 and {MAX_WINDOW_CHARS}");
+    if !(4..=MAX_WINDOW_CHARS).contains(&window_size_chars) {
+        eprintln!("window-chars must be between 4 and {MAX_WINDOW_CHARS}");
         return ExitCode::FAILURE;
     }
 
