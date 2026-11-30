@@ -10,7 +10,9 @@ pub const MAX_WINDOW_CHARS: usize = 96;
 #[derive(Debug, Clone)]
 pub struct IpodConfig {
     pub tap_name: String,
-    pub peer_user_id: String,
+    pub channel_id: String,
+    pub local_message_id: String,
+    pub peer_message_id: String,
     pub token: String,
     pub window_size_chars: usize,
     pub poll_interval: Duration,
@@ -20,12 +22,16 @@ pub struct IpodConfig {
 impl IpodConfig {
     pub fn new(
         tap_name: impl Into<String>,
-        peer_user_id: impl Into<String>,
+        channel_id: impl Into<String>,
+        local_message_id: impl Into<String>,
+        peer_message_id: impl Into<String>,
         token: impl Into<String>,
     ) -> Self {
         IpodConfig {
             tap_name: tap_name.into(),
-            peer_user_id: peer_user_id.into(),
+            channel_id: channel_id.into(),
+            local_message_id: local_message_id.into(),
+            peer_message_id: peer_message_id.into(),
             token: token.into(),
             window_size_chars: DEFAULT_WINDOW_CHARS,
             poll_interval: Duration::from_millis(100),
@@ -47,7 +53,9 @@ pub fn run(config: IpodConfig) -> io::Result<()> {
 
     let (local, peer) = window::windows(
         config.token,
-        config.peer_user_id.clone(),
+        config.channel_id.clone(),
+        config.local_message_id.clone(),
+        config.peer_message_id.clone(),
         config.read_interval,
     )?;
 
@@ -59,9 +67,10 @@ pub fn run(config: IpodConfig) -> io::Result<()> {
 
     let ipom = Ipom::open(&config.tap_name, ipom_config, local, peer)?;
     eprintln!(
-        "ipod: tap {} <-> discord user {} ({} window chars)",
+        "ipod: tap {} <-> discord message {}/{} ({} window chars)",
         ipom.tap_name(),
-        config.peer_user_id,
+        config.channel_id,
+        config.peer_message_id,
         config.window_size_chars
     );
     ipom.run()

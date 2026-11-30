@@ -4,13 +4,13 @@ use std::process::ExitCode;
 
 fn usage(program: &str) {
     eprintln!(
-        "usage: {program} <tap-name> <peer-user-id> [window-chars]\n\
+        "usage: {program} <tap-name> <channel-id> <local-message-id> <peer-message-id> [window-chars]\n\
          \n\
-         Tunnel IP over Discord profile bios. Your bio is the local window and\n\
-         <peer-user-id>'s bio is the peer window.\n\
+         Tunnel IP over Discord message edits. The local message holds your\n\
+         window and the peer message holds the peer window, both in <channel-id>.\n\
          \n\
          Set DISCORD_TOKEN to an account token. Prefix bot tokens with \"Bot \".\n\
-         window-chars must be 3..={MAX_WINDOW_CHARS} (default {DEFAULT_WINDOW_CHARS})."
+         window-chars must be 4..={MAX_WINDOW_CHARS} (default {DEFAULT_WINDOW_CHARS})."
     );
 }
 
@@ -30,7 +30,15 @@ fn main() -> ExitCode {
         usage(&program);
         return ExitCode::FAILURE;
     };
-    let Some(peer_user_id) = args.next() else {
+    let Some(channel_id) = args.next() else {
+        usage(&program);
+        return ExitCode::FAILURE;
+    };
+    let Some(local_message_id) = args.next() else {
+        usage(&program);
+        return ExitCode::FAILURE;
+    };
+    let Some(peer_message_id) = args.next() else {
         usage(&program);
         return ExitCode::FAILURE;
     };
@@ -61,7 +69,13 @@ fn main() -> ExitCode {
         }
     };
 
-    let mut config = IpodConfig::new(tap_name, peer_user_id, token);
+    let mut config = IpodConfig::new(
+        tap_name,
+        channel_id,
+        local_message_id,
+        peer_message_id,
+        token,
+    );
     config.window_size_chars = window_size_chars;
 
     match run(config) {

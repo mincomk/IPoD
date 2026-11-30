@@ -19,7 +19,9 @@ const WRITE_RETRY: Duration = Duration::from_secs(2);
 
 pub(crate) fn windows(
     token: String,
-    peer_user_id: String,
+    channel_id: String,
+    local_message_id: String,
+    peer_message_id: String,
     read_interval: Duration,
 ) -> io::Result<(DiscordLocal, DiscordPeer)> {
     let runtime = Runtime::new()?;
@@ -34,7 +36,9 @@ pub(crate) fn windows(
         limiter,
         authorization: authorization_value(&token)?,
         super_properties,
-        peer_user_id,
+        channel_id,
+        local_message_id,
+        peer_message_id,
         base: API_BASE.to_owned(),
     };
 
@@ -99,10 +103,10 @@ async fn writer(mut rx: watch::Receiver<String>, api: Api) {
     while rx.changed().await.is_ok() {
         loop {
             let content = rx.borrow_and_update().clone();
-            match api.write_bio(&content).await {
+            match api.write_message(&content).await {
                 Ok(()) => break,
                 Err(error) => {
-                    eprintln!("ipod: could not write bio: {error}");
+                    eprintln!("ipod: could not edit local message: {error}");
                     tokio::time::sleep(WRITE_RETRY).await;
                     if rx.has_changed().unwrap_or(true) {
                         continue;
@@ -118,13 +122,13 @@ async fn reader(api: Api, interval: Duration, cache: Arc<Mutex<String>>) {
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         ticker.tick().await;
-        match api.read_bio().await {
-            Ok(bio) => {
+        match api.read_message().await {
+            Ok(content) => {
                 if let Ok(mut window) = cache.lock() {
-                    *window = bio;
+                    *window = content;
                 }
             }
-            Err(error) => eprintln!("ipod: could not read peer bio: {error}"),
+            Err(error) => eprintln!("ipod: could not read peer message: {error}"),
         }
     }
 }
@@ -135,31 +139,35 @@ struct Api {
     limiter: RateLimiter,
     authorization: HeaderValue,
     super_properties: String,
-    peer_user_id: String,
+    channel_id: String,
+    local_message_id: String,
+    peer_message_id: String,
     base: String,
 }
 
 impl Api {
-    async fn write_bio(&self, content: &str) -> Result<(), String> {
+    async fn write_message(&self, content: &str) -> Result<(), String> {
+        let path = format!(
+            "channels/{}/messages/{}",
+            self.channel_id, self.local_message_id
+        );
         self.request(
             Method::Patch,
-            "users/@me",
+            &path,
             &[],
-            Some(json!({ "bio": content })),
+            Some(json!({ "content": content })),
         )
         .await
         .map(|_| ())
     }
 
-    async fn read_bio(&self) -> Result<String, String> {
-        let path = format!("users/{}/profile", self.peer_user_id);
-        let query = [
-            ("with_mutual_guilds", "false"),
-            ("with_mutual_friends", "false"),
-            ("with_mutual_friends_count", "false"),
-        ];
-        let value = self.request(Method::Get, &path, &query, None).await?;
-        Ok(extract_bio(&value).unwrap_or_default().to_owned())
+    async fn read_message(&self) -> Result<String, String> {
+        let path = format!(
+            "channels/{}/messages/{}",
+            self.channel_id, self.peer_message_id
+        );
+        let value = self.request(Method::Get, &path, &[], None).await?;
+        Ok(extract_content(&value).unwrap_or_default().to_owned())
     }
 
     async fn request(
@@ -235,13 +243,8 @@ impl Api {
     }
 }
 
-fn extract_bio(value: &Value) -> Option<&str> {
-    value
-        .get("bio")
-        .and_then(Value::as_str)
-        .or_else(|| value.pointer("/user/bio").and_then(Value::as_str))
-        .or_else(|| value.pointer("/user_profile/bio").and_then(Value::as_str))
-        .or_else(|| value.pointer("/profile/bio").and_then(Value::as_str))
+fn extract_content(value: &Value) -> Option<&str> {
+    value.get("content").and_then(Value::as_str)
 }
 
 fn parse_rate_limit_headers(headers: &HeaderMap) -> Option<RateLimitHeaders> {
@@ -379,24 +382,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn extracts_bio_from_user_object() {
-        let value = json!({ "id": "1", "bio": "hello" });
-        assert_eq!(extract_bio(&value), Some("hello"));
+    fn extracts_content_from_message() {
+        let value = json!({ "id": "1", "content": "hello" });
+        assert_eq!(extract_content(&value), Some("hello"));
     }
 
     #[test]
-    fn extracts_bio_from_profile_response() {
-        let value = json!({
-            "user": { "id": "1" },
-            "user_profile": { "bio": "profile bio" }
-        });
-        assert_eq!(extract_bio(&value), Some("profile bio"));
-    }
-
-    #[test]
-    fn missing_bio_is_none() {
+    fn missing_content_is_none() {
         let value = json!({ "id": "1" });
-        assert_eq!(extract_bio(&value), None);
+        assert_eq!(extract_content(&value), None);
     }
 
     #[test]
