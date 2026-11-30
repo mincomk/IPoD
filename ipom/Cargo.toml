@@ -1,0 +1,8 @@
+[package]
+name = "ipom"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+mow = { version = "0.1.0", path = "../mow" }
+tun-tap = { version = "0.1.4", default-features = false }

@@ -1,0 +1,13 @@
+[package]
+name = "ipod"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+dotenvy = "0.15"
+ipom = { version = "0.1.0", path = "../ipom" }
+mow = { version = "0.1.0", path = "../mow" }
+reqwest = { version = "0.13", features = ["json", "query"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
+twilight-http-ratelimiting = "0.18"
